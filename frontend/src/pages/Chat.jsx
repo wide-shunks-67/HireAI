@@ -1,6 +1,84 @@
 import { useState, useRef, useEffect } from 'react'
 import api from '../api/axios'
 
+
+// Render Gemini's Markdown-style replies without adding dependencies or injecting HTML.
+function renderInline(text) {
+  const parts = text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*)/g)
+  return parts.map((part, index) => {
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return <strong key={index} className="font-semibold text-gray-900">{part.slice(2, -2)}</strong>
+    }
+    if (part.startsWith('`') && part.endsWith('`')) {
+      return <code key={index} className="rounded bg-gray-100 px-1 py-0.5 text-xs">{part.slice(1, -1)}</code>
+    }
+    if (part.startsWith('*') && part.endsWith('*')) {
+      return <em key={index}>{part.slice(1, -1)}</em>
+    }
+    return part
+  })
+}
+
+function FormattedReply({ content }) {
+  const lines = String(content ?? '').replace(/\r\n?/g, '\n').split('\n')
+  const blocks = []
+  let index = 0
+
+  while (index < lines.length) {
+    const line = lines[index]
+    if (!line.trim()) { index++; continue }
+
+    if (/^\s*```/.test(line)) {
+      const language = line.trim().slice(3).trim()
+      const code = []
+      index++
+      while (index < lines.length && !/^\s*```/.test(lines[index])) code.push(lines[index++])
+      if (index < lines.length) index++
+      blocks.push(<pre key={blocks.length} className="overflow-x-auto rounded-lg bg-gray-900 p-3 text-xs text-gray-100"><code data-language={language}>{code.join('\n')}</code></pre>)
+      continue
+    }
+
+    const heading = line.match(/^\s{0,3}(#{1,4})\s+(.+)$/)
+    if (heading) {
+      blocks.push(<div key={blocks.length} className="font-bold text-gray-900">{renderInline(heading[2])}</div>)
+      index++
+      continue
+    }
+
+    const matchList = value => value.match(/^\s*(?:([-*+])\s+|(\d+)[.)]\s+)(.+)$/)
+    const firstItem = matchList(line)
+    if (firstItem) {
+      const ordered = Boolean(firstItem[2])
+      const items = []
+      while (index < lines.length) {
+        const item = matchList(lines[index])
+        if (!item || Boolean(item[2]) !== ordered) break
+        items.push(item[3])
+        index++
+      }
+      const listClass = "ml-5 space-y-1 pl-1 " + (ordered ? "list-decimal" : "list-disc")
+      const children = items.map((item, i) => <li key={i} className="pl-1">{renderInline(item)}</li>)
+      blocks.push(ordered
+        ? <ol key={blocks.length} className={listClass}>{children}</ol>
+        : <ul key={blocks.length} className={listClass}>{children}</ul>)
+      continue
+    }
+
+    const paragraph = [line.trim()]
+    index++
+    while (index < lines.length && lines[index].trim()
+      && !/^\s*```/.test(lines[index])
+      && !/^\s{0,3}#{1,4}\s+/.test(lines[index])
+      && !matchList(lines[index])) {
+      paragraph.push(lines[index].trim())
+      index++
+    }
+    blocks.push(<p key={blocks.length} className="whitespace-pre-wrap">{renderInline(paragraph.join(' '))}</p>)
+  }
+
+  return <div className="space-y-3 break-words">{blocks}</div>
+}
+
 export default function Chat({ resumeData }) {
   const [messages, setMessages] = useState([
     {
@@ -71,7 +149,7 @@ export default function Chat({ resumeData }) {
                 ? 'bg-emerald-500 text-white rounded-tr-sm'
                 : 'bg-white border border-gray-100 text-gray-700 rounded-tl-sm'
             }`}>
-              {msg.content}
+              {msg.role === 'model' ? <FormattedReply content={msg.content} /> : <span className="whitespace-pre-wrap">{msg.content}</span>}
             </div>
           </div>
         ))}
